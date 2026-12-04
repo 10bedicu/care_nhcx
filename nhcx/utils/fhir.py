@@ -103,6 +103,7 @@ from nhcx.settings import plugin_settings as settings
 from nhcx.specs.claim import ClaimStatusChoices
 from nhcx.utils.insurance_plan_ingestor import InsurancePlanIngestor
 from nhcx.utils.structured_resources import get_handler
+from nhcx.utils.workflow_codes import is_discharge_request
 
 logger = logging.getLogger(__name__)
 
@@ -2054,7 +2055,8 @@ class Fhir:
             request=claim_instance,
             use=claim_response.use,
             status=claim_response.status,
-            outcome=claim_response.outcome,
+            # A discharge is answered without an outcome.
+            outcome=claim_response.outcome or "complete",
             disposition=claim_response.disposition,
             pre_auth_ref=getattr(claim_response, "preAuthRef", None),
             adjudication=claim_response.adjudication,
@@ -2086,7 +2088,11 @@ class Fhir:
             # "queued" leaves dispatch_status unchanged (stays AWAITING)
             claim_instance.save(update_fields=["dispatch_status", "modified_date"])
 
-            if claim_instance.use == "claim" and outcome != "queued":
+            if (
+                claim_instance.use == "claim"
+                and outcome != "queued"
+                and not is_discharge_request(claim_instance)
+            ):
                 try:
                     from nhcx.utils.coverage_eligibility_check import (
                         create_automatic_wallet_check,

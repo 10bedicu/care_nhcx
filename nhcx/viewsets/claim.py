@@ -17,8 +17,8 @@ from care.emr.api.viewsets.base import (
 )
 from nhcx.models import DispatchStatusChoices
 from nhcx.models.claim import Claim
-from nhcx.models.claim_consent import ClaimConsent, ClaimConsentStage
 from nhcx.models.task import Task, TaskUseCaseChoices
+from nhcx.services.claim_submission import send_claim
 from nhcx.services.gateway import GatewayService
 from nhcx.specs.claim import (
     ClaimCreateSpec,
@@ -26,13 +26,11 @@ from nhcx.specs.claim import (
     ClaimRetrieveSpec,
     ClaimSubmitRequestSpec,
     ClaimTaskActionRequestSpec,
-    ClaimUseChoices,
     default_cancel_reason_code,
     default_reprocess_reason_code,
     resolve_task_description,
 )
 from nhcx.specs.task import TaskListSpec, TaskRetrieveSpec
-from nhcx.utils.biometric_token import ensure_valid_biometric_token
 from nhcx.utils.dispatch import dispatch
 from nhcx.utils.fhir import Fhir
 from nhcx.utils.nhcx import NHCX
@@ -101,54 +99,7 @@ class ClaimViewSet(
         claim.workflow_code = workflow_code.value
         claim.save(update_fields=["workflow_code", "modified_date"])
 
-        fhir_data = Fhir().create_claim_bundle(claim)
-
-        fhir_payload = json.loads(fhir_data.json())
-
-        consent_stage = (
-            ClaimConsentStage.CLAIM
-            if claim.use == ClaimUseChoices.CLAIM
-            else ClaimConsentStage.PREAUTHORIZATION
-        )
-        claim_consent = ClaimConsent.objects.filter(
-            encounter=claim.encounter,
-            patient=claim.patient,
-            payer_id=claim.insurer.get("participant_code"),
-            stage=consent_stage,
-        ).first()
-        claim_consent = ensure_valid_biometric_token(claim_consent)
-        biometric_auth_token = claim_consent.token if claim_consent else None
-
-        encrypted_payload = NHCX.encrypt(
-            data=fhir_payload,
-            sender_code=claim.provider.participant_code,
-            recipient_code=claim.insurer.get("participant_code"),
-            patient_abha_number=claim.insurance[0].get("policy", {}).get("abhanumber"),
-            correlation_id=str(claim.external_id),
-            status="request.initiated",
-            workflow_id=workflow_code.value,
-            user_token=biometric_auth_token,
-            log_type="claim_submit",
-        )
-
-        if claim.use == ClaimUseChoices.CLAIM:
-            dispatch(
-                claim,
-                GatewayService.claim__submit,
-                encrypted_payload,
-            )
-        elif claim.use == ClaimUseChoices.PRE_AUTHORIZATION:
-            dispatch(
-                claim,
-                GatewayService.pre_auth__submit,
-                encrypted_payload,
-            )
-        elif claim.use == ClaimUseChoices.PRE_DETERMINATION:
-            dispatch(
-                claim,
-                GatewayService.predetermination__submit,
-                encrypted_payload,
-            )
+        send_claim(claim, workflow_code)
 
         return Response(
             ClaimRetrieveSpec.serialize(claim).model_dump(mode="json"),

@@ -200,6 +200,7 @@ class ClaimSupportingInfoResourceSpec(BaseModel):
             raise ValidationError(msg)
         return value
 
+
 ALLOWED_ATTACHMENT_MIME_TYPES = {
     "application/pdf",
     "image/jpg",
@@ -505,8 +506,7 @@ class ClaimCreateSpec(ClaimBaseSpec):
     @model_validator(mode="after")
     def validate_free_text_procedures(self):
         has_free_text = any(
-            p.procedure_code
-            and p.procedure_code.system == FREE_TEXT_PROCEDURE_SYSTEM
+            p.procedure_code and p.procedure_code.system == FREE_TEXT_PROCEDURE_SYSTEM
             for p in self.procedure
         )
         if has_free_text and not all(
@@ -704,6 +704,7 @@ class ClaimResponseRetrieveSpec(EMRResource):
     add_item: list | None = None
     total: list | None = None
     error: list | None = None
+    workflow_code: str | None = None
     request: UUID4
 
     created_date: datetime | None = None
@@ -733,6 +734,7 @@ class ClaimListSpec(ClaimBaseSpec):
     payee: dict | None = None
     questionnaire_responses: list[dict] = []
 
+    workflow_code: str | None = None
     dispatched_at: datetime | None = None
     dispatch_error: str = ""
     dispatch_status: str = "pending"

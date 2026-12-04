@@ -21,6 +21,7 @@ from nhcx.models.inbound_envelope import (
     EnvelopeStatusChoices,
     NHCXInboundEnvelope,
 )
+from nhcx.services.claim_submission import process_claim_callback
 from nhcx.utils.bundle_log import log_fhir_bundle
 from nhcx.utils.fhir import Fhir
 from nhcx.utils.nhcx import NHCX
@@ -43,7 +44,7 @@ def _dispatch_table():
         ),
         CallbackTypeChoices.PREDETERMINATION_ON_SUBMIT: fhir.process_claim_response,
         CallbackTypeChoices.PREAUTH_ON_SUBMIT: fhir.process_claim_response,
-        CallbackTypeChoices.CLAIM_ON_SUBMIT: fhir.process_claim_response,
+        CallbackTypeChoices.CLAIM_ON_SUBMIT: process_claim_callback,
         CallbackTypeChoices.COMMUNICATION_REQUEST: fhir.process_communication_request,
         CallbackTypeChoices.PAYMENT_NOTICE_REQUEST: fhir.process_payment_notice_request,
         CallbackTypeChoices.INSURANCE_PLAN_ON_REQUEST: (

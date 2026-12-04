@@ -13,6 +13,8 @@ The catalogue (per the NHCX spec):
     19   PREAUTH_QUERY_RESPONSE_SUBMITTED       Reply to a payer preauth query
     13   ENHANCEMENT_REQUEST_INITIATED          Enhancement on an approved preauth
     131  ENHANCEMENT_QUERY_RESPONSE_SUBMITTED   Reply to a payer enhancement query
+    14   DISCHARGE_SUBMITTED                    Discharge, ahead of a case's first claim
+    141  DISCHARGE_QUERY_RESPONSE_SUBMITTED     Reply to a payer discharge query
     15   CLAIM_REQUEST_INITIATED                Final claim submission
     16   CLAIM_REQUEST_RESUBMITTED              Resubmit a rejected claim
     161  CLAIM_QUERY_RESPONSE_SUBMITTED         Reply to a payer claim query
@@ -63,6 +65,8 @@ class WorkflowCode(StrEnum):
     PREAUTH_QUERY_RESPONSE_SUBMITTED = "19"
     ENHANCEMENT_REQUEST_INITIATED = "13"
     ENHANCEMENT_QUERY_RESPONSE_SUBMITTED = "131"
+    DISCHARGE_SUBMITTED = "14"
+    DISCHARGE_QUERY_RESPONSE_SUBMITTED = "141"
     CLAIM_REQUEST_INITIATED = "15"
     CLAIM_REQUEST_RESUBMITTED = "16"
     CLAIM_QUERY_RESPONSE_SUBMITTED = "161"
@@ -76,6 +80,26 @@ _ENHANCEMENT_PREAUTH_CODES: frozenset[str] = frozenset(
         WorkflowCode.ENHANCEMENT_QUERY_RESPONSE_SUBMITTED.value,
     }
 )
+
+
+DISCHARGE_REQUEST_CODES: frozenset[str] = frozenset(
+    {
+        WorkflowCode.DISCHARGE_SUBMITTED.value,
+        WorkflowCode.DISCHARGE_QUERY_RESPONSE_SUBMITTED.value,
+    }
+)
+
+# The payer answers a discharge under a workflow code of its own.
+_DISCHARGE_RESPONSE_STATUSES: dict[str, str] = {
+    "261": "approved",
+    "262": REJECTED_RESPONSE_STATUS,
+    "263": QUERIED_RESPONSE_STATUS,
+}
+
+
+def is_discharge_request(claim: Claim) -> bool:
+    """Whether this claim row went to the payer as a discharge, not as a claim."""
+    return claim.workflow_code in DISCHARGE_REQUEST_CODES
 
 
 def _adjudication_status(claim_response: ClaimResponse | None) -> str | None:
@@ -110,6 +134,15 @@ def _adjudication_status(claim_response: ClaimResponse | None) -> str | None:
                 return code.strip().lower().replace("-", "_")
 
     return None
+
+
+def discharge_response_status(claim_response: ClaimResponse | None) -> str | None:
+    """The payer's answer to a discharge: approved, rejected or queried."""
+    if claim_response is None:
+        return None
+    return _DISCHARGE_RESPONSE_STATUSES.get(
+        claim_response.workflow_code
+    ) or _adjudication_status(claim_response)
 
 
 def _latest_response_status(claim: Claim) -> str | None:
@@ -255,6 +288,37 @@ def _resolve_preauth_workflow(claim: Claim) -> WorkflowCode:
     raise ValidationError(msg)
 
 
+def _case_discharge_status(claim: Claim) -> str | None:
+    """The payer's latest answer to a discharge sent for this claim's case."""
+    flow_id = (claim.meta or {}).get("claim_flow_id")
+    if not flow_id:
+        return None
+    latest = (
+        ClaimResponse.objects.filter(
+            request__meta__claim_flow_id=flow_id,
+            request__workflow_code__in=DISCHARGE_REQUEST_CODES,
+        )
+        .order_by("-created_date")
+        .first()
+    )
+    return discharge_response_status(latest)
+
+
+def _resolve_first_claim_workflow(claim: Claim) -> WorkflowCode:
+    """
+    The payer refuses a case's first claim until it holds the discharge
+    (PAYR-1376), so the submission goes out as the discharge until the payer has
+    approved one. The claim itself is raised from the approved discharge (see
+    ``nhcx.services.claim_submission``).
+    """
+    discharge_status = _case_discharge_status(claim)
+    if discharge_status in APPROVED_RESPONSE_STATUSES:
+        return WorkflowCode.CLAIM_REQUEST_INITIATED
+    if discharge_status == QUERIED_RESPONSE_STATUS:
+        return WorkflowCode.DISCHARGE_QUERY_RESPONSE_SUBMITTED
+    return WorkflowCode.DISCHARGE_SUBMITTED
+
+
 def _resolve_claim_workflow(claim: Claim) -> WorkflowCode:
     related = _related_claim(claim)
     if related is None:
@@ -262,8 +326,10 @@ def _resolve_claim_workflow(claim: Claim) -> WorkflowCode:
             "A final claim must be linked to a pre-auth via the related field."
         )
 
-    if related.use == ClaimUseChoices.PRE_AUTHORIZATION.value:
-        return WorkflowCode.CLAIM_REQUEST_INITIATED
+    if related.use == ClaimUseChoices.PRE_AUTHORIZATION.value or is_discharge_request(
+        related
+    ):
+        return _resolve_first_claim_workflow(claim)
 
     related_status = _latest_response_status(related)
 
@@ -319,7 +385,11 @@ def _resolve_manual_resubmit_workflow(claim: Claim) -> WorkflowCode:
         return WorkflowCode.PREAUTH_REQUEST_RESUBMITTED
 
     if claim.use == ClaimUseChoices.CLAIM.value:
-        if related is None or related.use != ClaimUseChoices.CLAIM.value:
+        if (
+            related is None
+            or related.use != ClaimUseChoices.CLAIM.value
+            or is_discharge_request(related)
+        ):
             raise ValidationError(
                 "Cannot resubmit: no prior claim submission to resubmit against."
             )
