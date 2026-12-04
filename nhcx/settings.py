@@ -107,6 +107,7 @@ DEFAULTS = {
     "LOGS_DIR": str(NHCX_PLUGIN_ROOT / "logs"),
     "NHCX_DEBUG": True,
     "NHCX_USERNAME": "nhcx_user_internal",
+    "NHCX_MAX_BODY_BYTES": 100 * 1024 * 1024,
 }
 
 plugin_settings = PluginSettings(

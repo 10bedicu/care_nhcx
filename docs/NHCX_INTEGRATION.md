@@ -443,6 +443,7 @@ Plugin settings (`nhcx/settings.py`, resolved from `PLUGIN_CONFIGS["nhcx"]` then
 |---------|---------|-------|
 | `BACKEND_DOMAIN` | `https://careapi.ohc.network` | **Required.** Used to build the callback endpoint URL registered with NHCX. |
 | `PAYER` | `PMJAY` | `PMJAY` or `DUMMY`; switches some insurance-plan request defaults. |
+| `NHCX_MAX_BODY_BYTES` | `104857600` (100 MB) | Largest chunked request body accepted on `/api/nhcx/` routes. Other routes keep Django's `DATA_UPLOAD_MAX_MEMORY_SIZE` (2.5 MB by default). |
 
 ### 3.11 Data model and specifications
 
@@ -801,6 +802,7 @@ At every step the provider is funnelled by a single contextual action on the lat
 - **Migrations:** the plugin ships its own migrations (`0001` to `0019`); run `makemigrations` and `migrate` after install.
 - **Public reachability:** `BACKEND_DOMAIN` must be a publicly reachable HTTPS URL, because NHCX posts callbacks to `BACKEND_DOMAIN/api/nhcx/v1/...`.
 - **Chunked transfer:** NHCX may send callbacks with `Transfer-Encoding: chunked` and no `Content-Length`. `nhcx.middleware.ChunkedTransferEncodingMiddleware` rewires those requests so `request.data` works. The plug registers it at startup. The WSGI server (Gunicorn or werkzeug) must set `wsgi.input_terminated`.
+- **Body size:** an insurance plan reply is tens of megabytes. The middleware accepts up to `NHCX_MAX_BODY_BYTES` (100 MB) on `/api/nhcx/` routes; any reverse proxy in front of CARE needs the same allowance (for nginx, `client_max_body_size 100m;`).
 
 ### 5.2 Provider onboarding
 

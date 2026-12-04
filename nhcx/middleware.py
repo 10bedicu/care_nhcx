@@ -6,7 +6,12 @@ from django.core.exceptions import RequestDataTooBig
 from django.core.handlers.wsgi import LimitedStream
 from django.http.request import HttpRequest
 
+from nhcx.apps import PLUGIN_NAME
+from nhcx.settings import plugin_settings
+
 logger = logging.getLogger(__name__)
+
+NHCX_PATH_PREFIX = f"/api/{PLUGIN_NAME}/"
 
 
 class ChunkedTransferEncodingMiddleware:
@@ -20,6 +25,10 @@ class ChunkedTransferEncodingMiddleware:
     (Gunicorn / werkzeug) has already dechunked the payload and signalled
     ``wsgi.input_terminated``. This middleware buffers the real body and rewires
     the request so ``request.body`` / ``request.data`` work as expected.
+
+    NHCX callbacks can be tens of megabytes (an insurance plan package master
+    is about 45 MB), so plug routes are capped by the ``NHCX_MAX_BODY_BYTES``
+    plugin setting. Every other route keeps ``DATA_UPLOAD_MAX_MEMORY_SIZE``.
 
     Registered from ``NHCXConfig.ready`` so care core settings stay unchanged.
     It inserts itself at the front of ``MIDDLEWARE`` before the WSGI handler
@@ -45,6 +54,15 @@ class ChunkedTransferEncodingMiddleware:
             content_length = 0
         return content_length <= 0
 
+    @staticmethod
+    def _body_limit(request: HttpRequest) -> tuple[int | None, str]:
+        if request.path_info.startswith(NHCX_PATH_PREFIX):
+            return plugin_settings.NHCX_MAX_BODY_BYTES, "NHCX_MAX_BODY_BYTES"
+        return (
+            getattr(settings, "DATA_UPLOAD_MAX_MEMORY_SIZE", None),
+            "settings.DATA_UPLOAD_MAX_MEMORY_SIZE",
+        )
+
     def _buffer_body(self, request: HttpRequest) -> None:
         wsgi_input = request.META.get("wsgi.input")
         if wsgi_input is None:
@@ -60,14 +78,12 @@ class ChunkedTransferEncodingMiddleware:
             )
             return
 
-        max_size = getattr(settings, "DATA_UPLOAD_MAX_MEMORY_SIZE", None)
+        max_size, limit_name = self._body_limit(request)
         # Read one extra byte so we can detect overflow deterministically.
         read_limit = (max_size + 1) if max_size else -1
         body = wsgi_input.read(read_limit)
         if max_size is not None and len(body) > max_size:
-            raise RequestDataTooBig(
-                "Request body exceeded settings.DATA_UPLOAD_MAX_MEMORY_SIZE."
-            )
+            raise RequestDataTooBig(f"Request body exceeded {limit_name}.")
 
         buffered = io.BytesIO(body)
         request.META["CONTENT_LENGTH"] = str(len(body))
@@ -81,3 +97,6 @@ class ChunkedTransferEncodingMiddleware:
                 except AttributeError:
                     pass
         request._read_started = False
+        # ``request.body`` would re-check CONTENT_LENGTH against
+        # DATA_UPLOAD_MAX_MEMORY_SIZE; the body is already size-checked here.
+        request._body = body
