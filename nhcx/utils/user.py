@@ -16,7 +16,6 @@ def get_or_create_nhcx_user():
             "last_name": "System",
             "email": "nhcx@ohc.network",
             "phone_number": "917777777777",
-            "verified": True,
         },
     )
 
