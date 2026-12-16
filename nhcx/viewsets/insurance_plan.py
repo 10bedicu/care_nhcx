@@ -1,7 +1,9 @@
 import json
 from datetime import UTC, datetime
 from itertools import chain
+from uuid import UUID
 
+from abdm.models.health_facility import HealthFacility
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django_filters import rest_framework as filters
@@ -26,7 +28,6 @@ from nhcx.models.insurance_plan import (
 from nhcx.models.provider import Provider
 from nhcx.models.task import Task, TaskUseCaseChoices
 from nhcx.services.gateway import GatewayService
-from nhcx.settings import plugin_settings as settings
 from nhcx.specs.insurance_plan import (
     BenefitLookupBody,
     ClaimConditionSpec,
@@ -51,10 +52,46 @@ from nhcx.utils.nhcx import NHCX
 from nhcx.utils.swagger import pydantic_list
 
 
+def _task_input_match(code: str, value: str) -> list:
+    return [{"valueString": value, "type": {"coding": [{"code": code}]}}]
+
+
+def _facility_hf_id(facility_id: str) -> str | None:
+    try:
+        UUID(str(facility_id))
+    except (TypeError, ValueError):
+        return None
+    return (
+        HealthFacility.objects.filter(facility__external_id=facility_id)
+        .values_list("hf_id", flat=True)
+        .first()
+    )
+
+
 class InsurancePlanFilter(filters.FilterSet):
     name = filters.CharFilter(lookup_expr="icontains")
     status = filters.CharFilter()
     identifier_value = filters.CharFilter()
+    product_id = filters.CharFilter(method="filter_product_id")
+    facility = filters.CharFilter(method="filter_facility")
+
+    def filter_product_id(self, queryset, name, value):
+        product_id = (value or "").strip()
+        if not product_id:
+            return queryset.none()
+        return queryset.filter(
+            Q(identifier_value=product_id)
+            | Q(additional_identifiers__contains=[{"value": product_id}])
+            | Q(request__input__contains=_task_input_match("policyNumber", product_id))
+        )
+
+    def filter_facility(self, queryset, name, value):
+        hf_id = _facility_hf_id(value)
+        if not hf_id:
+            return queryset.none()
+        return queryset.filter(
+            request__input__contains=_task_input_match("providerId", hf_id)
+        )
 
 
 class InsurancePlanBenefitFilter(filters.FilterSet):

@@ -354,6 +354,12 @@ class InsurancePlanIngestor:
         )
         fhir_id = ip_resource.get("id")
         if fhir_id:
+            # TODO: scope this delete to the requesting facility. fhir_id is
+            # unique globally, so a second hospital's reply for the same
+            # InsurancePlan.id deletes the first hospital's plan. Keep one row
+            # per facility, keyed by the request task's providerId (or a
+            # facility column), and store the product id from the policyNumber
+            # input so lookup does not scan identifiers.
             InsurancePlan.objects.filter(fhir_id=fhir_id).delete()
         return InsurancePlan.objects.create(
             request=self.task,
