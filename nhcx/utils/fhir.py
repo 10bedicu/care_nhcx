@@ -126,6 +126,17 @@ _DISCHARGE_DISPOSITION_NDHM_MAP: dict[str, tuple[str, str]] = {
 }
 
 
+def _selected_member_id(insurance: list | None) -> str | None:
+    """Member id of the focal policy, else the first policy on the request."""
+    entries = insurance or []
+    focal = next((entry for entry in entries if entry.get("focal")), None)
+    chosen = focal or (entries[0] if entries else None)
+    if not chosen:
+        return None
+    member_id = (chosen.get("policy") or {}).get("memberid") or ""
+    return member_id.strip() or None
+
+
 class Fhir:
     _IST = ZoneInfo("Asia/Kolkata")
 
@@ -197,8 +208,9 @@ class Fhir:
         return Reference(reference=self._reference_url(resource))
 
     @cache_profiles(Patient.get_resource_type())
-    def _patient(self, patient: PatientModel):
+    def _patient(self, patient: PatientModel, member_id: str | None = None):
         id = str(patient.external_id)
+        member_id = (member_id or "").strip() or None
 
         return Patient(
             id=id,
@@ -206,33 +218,25 @@ class Fhir:
                 profile=["https://nrces.in/ndhm/fhir/r4/StructureDefinition/Patient"],
             ),
             identifier=[
-                # FIXME: remove this once we have a real identifier
-                Identifier(
-                    value="SBXSTG007",
-                    system="https://bis.pmjay.gov.in",
-                    type=CodeableConcept(
-                        coding=[
-                            Coding(
-                                system="https://nrces.in/ndhm/fhir/r4/CodeSystem/ndhm-identifier-type-code",
-                                code="PMJAY",
-                                display="Pradhan Mantri Jan Aarogya Yojana (PMJAY) ID",
-                            )
-                        ]
-                    ),
+                *(
+                    [
+                        Identifier(
+                            value=member_id,
+                            system="https://bis.pmjay.gov.in",
+                            type=CodeableConcept(
+                                coding=[
+                                    Coding(
+                                        system="https://nrces.in/ndhm/fhir/r4/CodeSystem/ndhm-identifier-type-code",
+                                        code="PMJAY",
+                                        display="Pradhan Mantri Jan Aarogya Yojana (PMJAY) ID",
+                                    )
+                                ]
+                            ),
+                        )
+                    ]
+                    if member_id
+                    else []
                 ),
-                # Identifier(
-                #     value="",
-                #     system="https://bis.pmjay.gov.in",
-                #     type=CodeableConcept(
-                #         coding=[
-                #             Coding(
-                #                 system="http://terminology.hl7.org/CodeSystem/v2-0203",
-                #                 code="JHN",
-                #                 display="Jurisdictional health number",
-                #             )
-                #         ]
-                #     ),
-                # ),
                 Identifier(
                     value=id,
                     system=f"{CARE_IDENTIFIER_SYSTEM}/patient",
@@ -245,6 +249,24 @@ class Fhir:
                             )
                         ]
                     ),
+                ),
+                *(
+                    [
+                        Identifier(
+                            value=member_id,
+                            type=CodeableConcept(
+                                coding=[
+                                    Coding(
+                                        system="http://terminology.hl7.org/CodeSystem/v2-0203",
+                                        code="MB",
+                                        display="Member Number",
+                                    )
+                                ]
+                            ),
+                        )
+                    ]
+                    if member_id
+                    else []
                 ),
             ],
             name=[HumanName(text=patient.name)],
@@ -673,7 +695,12 @@ class Fhir:
                 )
             ],
             subscriberId=coverage.policy.memberid,
-            beneficiary=self._reference(self._patient(coverage.patient)),
+            beneficiary=self._reference(
+                self._patient(
+                    coverage.patient,
+                    member_id=(coverage.policy.memberid or "").strip() or None,
+                )
+            ),
             payor=[
                 self._reference(
                     self._participant_to_payer_organization(coverage.insurer)
@@ -774,6 +801,7 @@ class Fhir:
 
     def _coverage_eligibility_request(self, request: CoverageEligibilityRequestModel):
         id = str(request.external_id)
+        member_id = _selected_member_id(request.insurance)
 
         return CoverageEligibilityRequest(
             id=id,
@@ -792,7 +820,9 @@ class Fhir:
             ),
             purpose=request.purpose,
             created=self._to_ist(request.created_date),
-            patient=self._reference(self._patient(request.patient)),
+            patient=self._reference(
+                self._patient(request.patient, member_id=member_id)
+            ),
             enterer=self._reference(self._practitioner(request.created_by)),
             provider=self._reference(
                 self._provider_organization(request.provider.facility)
@@ -961,6 +991,7 @@ class Fhir:
 
     def _claim(self, claim: ClaimModel):
         id = str(claim.external_id)
+        member_id = _selected_member_id(claim.insurance)
         flow_id = (claim.meta or {}).get("claim_flow_id") or id
 
         _all_si_seqs = [
@@ -1086,7 +1117,7 @@ class Fhir:
             billablePeriod=(
                 Period(**claim.billable_period) if claim.billable_period else None
             ),
-            patient=self._reference(self._patient(claim.patient)),
+            patient=self._reference(self._patient(claim.patient, member_id=member_id)),
             enterer=self._reference(self._practitioner(claim.created_by)),
             provider=self._reference(
                 self._provider_organization(claim.provider.facility)
