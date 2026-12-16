@@ -37,6 +37,7 @@ from nhcx.specs.valuesets.claim import (
     NHCX_CLAIM_RELATED_RELATIONSHIP_VALUESET,
 )
 from nhcx.utils.exceptions import NHCXAPIException
+from nhcx.utils.practitioner_hpr import missing_care_team_hpr_message
 
 
 class ClaimUseChoices(str, Enum):
@@ -502,6 +503,15 @@ class ClaimCreateSpec(ClaimBaseSpec):
         if not Provider.objects.filter(facility__external_id=value).exists():
             raise ValidationError("Provider not found")
         return value
+
+    @model_validator(mode="after")
+    def validate_care_team_hpr(self):
+        message = missing_care_team_hpr_message(
+            [member.provider for member in self.care_team]
+        )
+        if message:
+            raise ValidationError(message)
+        return self
 
     @model_validator(mode="after")
     def validate_free_text_procedures(self):

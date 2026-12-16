@@ -34,6 +34,7 @@ from nhcx.specs.task import TaskListSpec, TaskRetrieveSpec
 from nhcx.utils.dispatch import dispatch
 from nhcx.utils.fhir import Fhir
 from nhcx.utils.nhcx import NHCX
+from nhcx.utils.practitioner_hpr import missing_care_team_hpr_message
 from nhcx.utils.workflow_codes import (
     resolve_cancel_workflow,
     resolve_claim_submission_workflow,
@@ -90,6 +91,12 @@ class ClaimViewSet(
     @action(detail=True, methods=["POST"])
     def submit(self, request, *args, **kwargs):
         claim = self.get_object()
+
+        message = missing_care_team_hpr_message(
+            [member.get("provider") for member in (claim.care_team or [])]
+        )
+        if message:
+            raise ValidationError(message)
 
         submit_request = ClaimSubmitRequestSpec.model_validate(request.data or {})
         workflow_code = resolve_claim_submission_workflow(

@@ -102,6 +102,7 @@ from nhcx.services.types.participant import Participant, Policy
 from nhcx.settings import plugin_settings as settings
 from nhcx.specs.claim import ClaimStatusChoices
 from nhcx.utils.insurance_plan_ingestor import InsurancePlanIngestor
+from nhcx.utils.practitioner_hpr import hpr_id_for
 from nhcx.utils.structured_resources import get_handler
 from nhcx.utils.workflow_codes import is_discharge_request
 
@@ -309,6 +310,7 @@ class Fhir:
     @cache_profiles(Practitioner.get_resource_type())
     def _practitioner(self, user: UserModel):
         id = str(user.external_id)
+        hpr_id = hpr_id_for(user)
 
         return Practitioner(
             id=id,
@@ -330,18 +332,24 @@ class Fhir:
                         ]
                     ),
                 ),
-                Identifier(
-                    type=CodeableConcept(
-                        coding=[
-                            Coding(
-                                system="https://nrces.in/ndhm/fhir/r4/CodeSystem/ndhm-identifier-type-code",
-                                code="HPIN",
-                                display="Health Practitioner ID issued by NDHM",
-                            )
-                        ]
-                    ),
-                    system="https://hpr.abdm.gov.in",
-                    value="khavinshankar@hpr.abdm",
+                *(
+                    [
+                        Identifier(
+                            type=CodeableConcept(
+                                coding=[
+                                    Coding(
+                                        system="https://nrces.in/ndhm/fhir/r4/CodeSystem/ndhm-identifier-type-code",
+                                        code="HPIN",
+                                        display="Health Practitioner ID issued by NDHM",
+                                    )
+                                ]
+                            ),
+                            system="https://hpr.abdm.gov.in",
+                            value=hpr_id,
+                        )
+                    ]
+                    if hpr_id
+                    else []
                 ),
             ],
             name=[HumanName(text=user.full_name)],
